@@ -238,7 +238,7 @@ function abrir(p){
   $('amb').value=p.amb||'';$('dbm').value=p.dbm??'';$('banda').value=p.banda||banda;$('nota').value=p.nota||'';$('baj').value=p.baj??'';$('sub2').value=p.sub??'';chips();
   $('err').textContent='';$('borrar').hidden=!p.id;$('dlg').showModal();$('amb').focus();
 }
-const borrador=()=>{try{sessionStorage.setItem(BOR,JSON.stringify({id:actual.id,x:actual.x,y:actual.y,amb:$('amb').value,dbm:$('dbm').value,banda:$('banda').value,nota:$('nota').value,baj:$('baj').value,sub:$('sub2').value}))}catch{}};
+const borrador=()=>{try{sessionStorage.setItem(BOR,JSON.stringify({id:actual.id,x:actual.x,y:actual.y,auto:actual.auto,amb:$('amb').value,dbm:$('dbm').value,banda:$('banda').value,nota:$('nota').value,baj:$('baj').value,sub:$('sub2').value}))}catch{}};
 $('f').addEventListener('input',borrador);
 $('dlg').addEventListener('close',()=>{try{sessionStorage.removeItem(BOR)}catch{}});
 $('cancelar').onclick=()=>$('dlg').close();
@@ -250,12 +250,23 @@ $('f').onsubmit=e=>{e.preventDefault();
   const otro=S.pts.find(q=>q.id!==actual.id&&clave(q.amb)===clave(amb));
   marcar();const d={amb:otro?otro.amb:amb,dbm:Math.round(n),banda:$('banda').value,nota:$('nota').value.trim(),...v};
   const p=S.pts.find(q=>q.id===actual.id);
-  if(p)Object.assign(p,d);else S.pts.push({id:Math.max(0,...S.pts.map(q=>q.id))+1,x:actual.x,y:actual.y,...d});
-  banda=d.banda;$('dlg').close();avisar('');listo()};
+  const lugar=!p&&actual.auto?ubicar(d.amb,d.banda):null;
+  if(p)Object.assign(p,d);else S.pts.push({id:Math.max(0,...S.pts.map(q=>q.id))+1,x:lugar?.x??actual.x,y:lugar?.y??actual.y,...d});
+  avisar(p||!actual.auto?'':lugar?`El punto quedó en ${d.amb}. Si mediste en otra parte del ambiente, arrastralo.`:`${d.amb} es un ambiente nuevo y el punto quedó en el centro del plano. Arrastralo a su lugar.`);
+  banda=d.banda;$('dlg').close();listo()};
 $('borrar').onclick=()=>{marcar();S.pts=S.pts.filter(p=>p.id!==actual.id);$('dlg').close();avisar('Medición eliminada. Podés recuperarla con Deshacer.');listo()};
 const editar=e=>{const b=e.target.closest('[data-id]');if(b)abrir(S.pts.find(p=>p.id==b.dataset.id))};
 $('lista').onclick=editar;
-$('agregar').onclick=()=>{abrir({x:50,y:50});avisar('El punto nuevo aparece en el centro. Arrastralo a su lugar.')};
+$('agregar').onclick=()=>{abrir({x:50,y:50,auto:true});avisar('')};
+// Con "Agregar medición" no se tocó el plano: ubica el punto en el ambiente elegido, sin tapar otros de la misma banda
+function ubicar(amb,b){
+  const k=clave(amb),R=$('hoja').clientHeight/$('hoja').clientWidth||.75,q=S.dib&&S.marco&&S.dib.r.find(q=>clave(q.n)===k),ps=S.pts.filter(p=>clave(p.amb)===k);
+  const med=l=>({x:l.reduce((t,p)=>t+p.x,0)/l.length,y:l.reduce((t,p)=>t+p.y,0)/l.length}), c=ps.length?med(ps):q?{x:(q.x+q.w/2-S.marco.x)/S.marco.w*100,y:(q.y+q.h/2-S.marco.y)/S.marco.h*100}:null;
+  if(!c)return null;
+  const v=S.pts.filter(p=>p.banda===b),libre=o=>Math.min(99,...v.map(p=>Math.hypot(p.x-o.x,(p.y-o.y)*R)));
+  const op=[[0,0],[0,5],[0,-5],[5,0],[-5,0],[4,4],[-4,4],[4,-4],[-4,-4]].map(([x,y])=>({x:dos(lim(c.x+x,2,98)),y:dos(lim(c.y+y/R,2,98))}));
+  const casa=med([...S.pts,c]),lejos=o=>Math.hypot(o.x-casa.x,(o.y-casa.y)*R); // si hay que correrlo, hacia adentro de la casa
+  return libre(op[0])>=4.5?op[0]:op.filter(o=>libre(o)>=4.5).sort((a,b)=>lejos(a)-lejos(b))[0]||op.reduce((a,o)=>libre(o)>libre(a)?o:a)}
 
 // ---------- Tocar y arrastrar en el plano ----------
 let arr=null, movio=false;
@@ -410,7 +421,12 @@ function porAmbiente(){ // junta las dos bandas de cada ambiente; si hay varias 
 function sugerencias(A){
   const o=[],n=f=>A.filter(f).map(a=>a.amb),c=a=>a['5'],d=a=>a['2.4'];
   const mb2=a=>{const l=[a.v5?.baj,a['v2.4']?.baj].filter(x=>x!=null);return l.length?Math.max(...l):null}; // mejor bajada del ambiente
-  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),esJusta=a=>c(a)<-65&&c(a)>=-70,anda=n(a=>esJusta(a)&&mb2(a)>=25),justa=n(a=>esJusta(a)&&mb2(a)==null),lenta=n(a=>mb2(a)!=null&&mb2(a)<25),f5=n(a=>c(a)==null&&d(a)<-70);
+  const maxBaj=(a,b)=>Math.max(-1,...S.pts.filter(p=>p.banda===b&&clave(p.amb)===clave(a.amb)&&p.baj!=null).map(p=>p.baj)); // -1: sin prueba
+  const lentaCon=b=>A.filter(a=>{const m=maxBaj(a,b);return m>=0&&m<25&&S.pts.some(p=>p.banda===b&&clave(p.amb)===clave(a.amb)&&p.baj!=null&&p.dbm>=-65)});
+  const l24=lentaCon('2.4'),l5=lentaCon('5'),det=(l,b)=>lista(l.map(a=>`${a.amb} (${maxBaj(a,b)} Mbps)`));
+  if(l24.length)o.push(`2.4 GHz tiene buena señal pero poca velocidad en ${det(l24,'2.4')}. No es un problema de alcance: revisar el canal (1, 6 u 11), usar 20 MHz de ancho y buscar interferencias de redes vecinas.${l24.some(a=>maxBaj(a,'5')>=25)?' Mientras tanto, conectar los equipos en 5 GHz.':''}`);
+  if(l5.length)o.push(`5 GHz tiene buena señal pero poca velocidad en ${det(l5,'5')}. Comparar con una prueba por cable junto al router y revisar el canal.`);
+  const usar24=n(a=>c(a)<-70&&d(a)>=-70&&!(maxBaj(a,'2.4')>=0&&maxBaj(a,'2.4')<25)),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),esJusta=a=>c(a)<-65&&c(a)>=-70,anda=n(a=>esJusta(a)&&mb2(a)>=25),justa=n(a=>esJusta(a)&&mb2(a)==null),lenta=n(a=>mb2(a)!=null&&mb2(a)<25&&!l24.includes(a)&&!l5.includes(a)),f5=n(a=>c(a)==null&&d(a)<-70);
   if(nada.length)o.push(`${lista(nada)}: señal débil en las dos bandas. Probar primero otra ubicación del router y, si no alcanza, sumar un access point conectado por cable.`);
   if(usar24.length)o.push(`${lista(usar24)}: conectar los equipos en 2.4 GHz, que ahí llega mejor que 5 GHz.`);
   if(f24.length)o.push(`${lista(f24)}: señal débil en 5 GHz. Medir 2.4 GHz antes de decidir cambios.`);
