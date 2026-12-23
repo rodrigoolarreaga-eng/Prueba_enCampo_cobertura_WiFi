@@ -61,7 +61,7 @@ main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:24px;p
 <p id="guia" role="status"></p>
 <div id="hoja"><img id="img" alt="Plano del lugar"><canvas id="mapa"></canvas><div id="capa"></div></div>
 <div id="vacio" hidden>Subí una imagen del plano (JPG o PNG) o tocá «Dibujar plano» para armarlo acá mismo.</div>
-<p id="ley"><span><i style="background:var(--ok)"></i>Buena: -60 dBm o mejor</span><span><i style="background:var(--mid)"></i>Regular: -61 a -70</span><span><i style="background:var(--bad)"></i>Débil: menos de -70</span><span>El mapa de calor es una estimación entre los puntos medidos: no calcula paredes.</span></p>
+<p id="ley"><span><i style="background:var(--ok)"></i>Buena: -65 dBm o mejor</span><span><i style="background:var(--mid)"></i>Regular: -66 a -70</span><span><i style="background:var(--bad)"></i>Débil: menos de -70</span><span>El mapa de calor es una estimación entre los puntos medidos: no calcula paredes.</span></p>
 </section>
 
 <style>
@@ -155,7 +155,7 @@ form{display:grid;gap:12px}form label{font-weight:600;font-size:15px}form small{
 const $=i=>document.getElementById(i), KEY='cobertura-wifi-v1';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const clave=t=>t.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const clase=d=>d>=-60?'':d>=-70?'mid':'bad';
+const clase=d=>d>=-65?'':d>=-70?'mid':'bad';
 
 // ---------- Plano y datos de ejemplo ----------
 const sala=(x,y,w,h,n)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#14204a" stroke-width="9"/><text x="${x+18}" y="${y+38}" font-family="sans-serif" font-size="24" fill="#53608a">${n}</text>`;
@@ -202,8 +202,8 @@ function pintar(){
   $('lista').innerHTML=o.map(p=>`<li><button data-id="${p.id}"><span>${esc(p.amb)}</span><b>${p.dbm} dBm</b><div class="t"><i class="${clase(p.dbm)}" style="width:${Math.min(100,Math.max(4,(p.dbm+95)/60*100))}%"></i></div>${p.nota?`<small>${esc(p.nota)}</small>`:''}</button></li>`).join('');
   mapa();
 }
-const rampa=[[-80,210,52,58],[-65,242,185,29],[-52,28,138,76]];
-const color=d=>{if(d<=-80)return rampa[0].slice(1);if(d>=-52)return rampa[2].slice(1);const i=d<-65?0:1,a=rampa[i],b=rampa[i+1],t=(d-a[0])/(b[0]-a[0]);return[1,2,3].map(k=>a[k]+(b[k]-a[k])*t)};
+const rampa=[[-78,210,52,58],[-68,242,185,29],[-57,28,138,76]];
+const color=d=>{if(d<=-78)return rampa[0].slice(1);if(d>=-57)return rampa[2].slice(1);const i=d<-68?0:1,a=rampa[i],b=rampa[i+1],t=(d-a[0])/(b[0]-a[0]);return[1,2,3].map(k=>a[k]+(b[k]-a[k])*t)};
 // Interpolación por distancia inversa (IDW). Se desvanece lejos de los puntos medidos.
 function campo(c,v,r){
   const W=100,H=Math.max(1,Math.round(W*r)),dist=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*r);
@@ -396,7 +396,7 @@ function porAmbiente(){ // junta las dos bandas de cada ambiente; si hay varias 
   return[...m.values()].map(a=>({...a,mejor:Math.max(a['5']??-999,a['2.4']??-999)})).sort((a,b)=>a.mejor-b.mejor)}
 function sugerencias(A){
   const o=[],n=f=>A.filter(f).map(a=>a.amb),c=a=>a['5'],d=a=>a['2.4'];
-  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),justa=n(a=>c(a)<=-65&&c(a)>=-70),f5=n(a=>c(a)==null&&d(a)<-70);
+  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),justa=n(a=>c(a)<-65&&c(a)>=-70),f5=n(a=>c(a)==null&&d(a)<-70);
   if(nada.length)o.push(`${lista(nada)}: señal débil en las dos bandas. Probar primero otra ubicación del router y, si no alcanza, sumar un access point conectado por cable.`);
   if(usar24.length)o.push(`${lista(usar24)}: conectar los equipos en 2.4 GHz, que ahí llega mejor que 5 GHz.`);
   if(f24.length)o.push(`${lista(f24)}: señal débil en 5 GHz. Medir 2.4 GHz antes de decidir cambios.`);
@@ -425,7 +425,7 @@ function informe(){
 ${S.plano&&$('img').naturalWidth?`<h2>Mapa de cobertura</h2>${B.map(b=>`<figure><figcaption>Banda de ${b} GHz</figcaption><img alt="Plano con las mediciones en ${b} GHz" src="${dibujo(b)}"></figure>`).join('')}`:''}
 <h2>Mediciones por ambiente</h2><table><thead><tr><th>Ambiente</th><th>5 GHz</th><th>2.4 GHz</th></tr></thead><tbody>${A.map(a=>`<tr><td><b>${esc(a.amb)}</b>${[...new Set(a.notas)].map(n=>`<small>${esc(n)}</small>`).join('')}</td><td class="n">${val(a['5'])}</td><td class="n">${val(a['2.4'])}</td></tr>`).join('')}</tbody></table>
 ${falta.length?`<h2>Pendiente para completar el informe</h2><ul>${falta.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>`:''}
-<p class="pie">Buena: -60 dBm o mejor. Regular: -61 a -70. Débil: menos de -70. Cada ambiente se evalúa por su mejor banda. El color del mapa es una estimación entre los puntos medidos y no calcula paredes. La intensidad de señal no mide velocidad ni interferencias.</p></div>`}
+<p class="pie">Buena: -65 dBm o mejor. Regular: -66 a -70. Débil: menos de -70. Cada ambiente se evalúa por su mejor banda. El color del mapa es una estimación entre los puntos medidos y no calcula paredes. La intensidad de señal no mide velocidad ni interferencias.</p></div>`}
 const verInforme=()=>{$('ihoja').innerHTML=informe()};
 const cargarInf=()=>{const i=S.inf||{};$('itec').value=i.tec||'';$('iequipo').value=i.equipo||'';$('ifecha').value=i.fecha||'';$('irec').value=i.rec??sugerencias(porAmbiente()).join('\n');$('iauto').disabled=i.rec==null};
 $('informe').onclick=async()=>{try{await $('img').decode()}catch{}$('iav').textContent='';cargarInf();verInforme();$('di').showModal();$('di').scrollTop=0};
