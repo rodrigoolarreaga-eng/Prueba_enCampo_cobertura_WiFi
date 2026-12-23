@@ -90,14 +90,17 @@ dialog::backdrop{background:#0a1026a6}
 dialog h2{margin:0 0 12px;font-size:22px}
 form{display:grid;gap:12px}form label{font-weight:600;font-size:15px}form small{font-weight:400;color:var(--soft);font-size:14px}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#usados{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow-y:auto}#usados:empty{display:none}#usados button{font-size:14px;padding:6px 10px;text-align:left;overflow-wrap:anywhere}
 #err{margin:0;color:light-dark(#b3202a,#ff9a9e);font-weight:600}
 </style>
 <dialog id="dlg" aria-labelledby="dt"><h2 id="dt"></h2>
 <form id="f" novalidate>
 <label>Ambiente<input id="amb" maxlength="60" placeholder="Comedor" autocomplete="off"></label>
+<div id="usados" role="group" aria-label="Ambientes ya cargados"></div>
 <div class="two"><label>Señal (dBm)<input id="dbm" inputmode="numeric" autocomplete="off" placeholder="-65"></label>
 <label>Banda<select id="banda"><option value="5">5 GHz</option><option value="2.4">2.4 GHz</option></select></label></div>
 <small>Podés escribir 65 o -65, es lo mismo.</small>
+<div class="two"><label>Bajada (Mbps)<input id="baj" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label><label>Subida (Mbps)<input id="sub2" inputmode="decimal" autocomplete="off" placeholder="Opcional"></label></div>
 <label>Nota<textarea id="nota" rows="2" maxlength="300" placeholder="Pared de ladrillo, puerta cerrada…"></textarea></label>
 <p id="err" role="alert"></p>
 <div class="acc"><button class="main">Guardar</button><button type="button" id="cancelar">Cancelar</button><button type="button" id="borrar">Eliminar</button></div>
@@ -145,7 +148,7 @@ form{display:grid;gap:12px}form label{font-weight:600;font-size:15px}form small{
 <dialog id="di" aria-labelledby="dit"><div class="acc"><h2 id="dit">Informe</h2><button class="main" id="ibajar">Bajar informe</button><button id="icerrar">Cerrar</button></div>
 <p id="iav" role="status"></p>
 <details><summary>Completar datos y recomendaciones</summary><div class="campos">
-<label>Técnico<input id="itec" maxlength="80" autocomplete="off"></label><label>Router u ONT<input id="iequipo" maxlength="120" autocomplete="off" placeholder="Marca y modelo"></label><label>Fecha de la medición<input id="ifecha" type="date"></label>
+<label>Técnico<input id="itec" maxlength="80" autocomplete="off"></label><label>Router u ONT<input id="iequipo" maxlength="120" autocomplete="off" placeholder="Marca y modelo"></label><label>Velocidad contratada<input id="iplan" maxlength="40" autocomplete="off" placeholder="300 Mbps"></label><label>Fecha de la medición<input id="ifecha" type="date"></label>
 <label class="ancho">Recomendaciones (una por renglón)<textarea id="irec" rows="6" maxlength="3000"></textarea></label>
 <button id="iauto">Volver al texto automático</button></div></details>
 <div id="ihoja"></div></dialog>
@@ -169,14 +172,16 @@ const ejemplo=()=>({nombre:'Casa de ejemplo',demo:true,plano:planoEj,router:{x:4
 // ---------- Estado ----------
 let S, banda='5', calor=true, modo='medir', hist=[], actual=null;
 const limpiarDib=d=>({W:[10,16,24,40].includes(Number(d.W))?Number(d.W):16,r:d.r.map((q,i)=>{const o={id:i+1,n:String(q.n||'').replace(/[\x00-\x1f]/g,' ').slice(0,30),ext:!!q.ext};for(const k of'xywh'){o[k]=Number(q[k]);if(!isFinite(o[k])||o[k]<0)throw 0}return o})});
+const mb=v=>{const n=v==null||v===''?NaN:Number(v);return n>=0&&n<=10000?n:null}; // velocidad en Mbps o vacío
+const vel=p=>p.baj==null&&p.sub==null?'':p.sub==null?`${p.baj} Mbps de bajada`:p.baj==null?`${p.sub} Mbps de subida`:`${p.baj} / ${p.sub} Mbps`;
 const limpiar=d=>{ // valida lo que viene de un archivo o del navegador
   if(!d||!Array.isArray(d.pts))throw 0;
   const pc=v=>{v=Number(v);if(!isFinite(v))throw 0;return Math.min(100,Math.max(0,v))};
   const m=d.marco, nm=v=>{v=Number(v);if(!isFinite(v))throw 0;return v};
   const conDib=d.dib&&Array.isArray(d.dib.r)&&m&&nm(m.w)>0&&nm(m.h)>0;
   const f=d.inf||{};
-  return{inf:{tec:String(f.tec||'').slice(0,80),equipo:String(f.equipo||'').slice(0,120),fecha:/^\d{4}-\d\d-\d\d$/.test(f.fecha)?f.fecha:'',rec:typeof f.rec==='string'?f.rec.slice(0,3000):null},dib:conDib?limpiarDib(d.dib):null,marco:conDib?{x:nm(m.x),y:nm(m.y),w:nm(m.w),h:nm(m.h)}:null,nombre:String(d.nombre||'').slice(0,80),demo:!!d.demo,plano:/^data:image\//.test(d.plano)?d.plano:'',router:d.router?{x:pc(d.router.x),y:pc(d.router.y)}:null,
-    pts:d.pts.map((p,i)=>{const n=Number(p.dbm);if(!isFinite(n))throw 0;return{id:i+1,amb:String(p.amb||'Sin nombre').slice(0,60),x:pc(p.x),y:pc(p.y),dbm:n,banda:String(p.banda)==='2.4'?'2.4':'5',nota:String(p.nota||'').slice(0,300)}})}};
+  return{inf:{tec:String(f.tec||'').slice(0,80),equipo:String(f.equipo||'').slice(0,120),plan:String(f.plan||'').slice(0,40),fecha:/^\d{4}-\d\d-\d\d$/.test(f.fecha)?f.fecha:'',rec:typeof f.rec==='string'?f.rec.slice(0,3000):null},dib:conDib?limpiarDib(d.dib):null,marco:conDib?{x:nm(m.x),y:nm(m.y),w:nm(m.w),h:nm(m.h)}:null,nombre:String(d.nombre||'').slice(0,80),demo:!!d.demo,plano:/^data:image\//.test(d.plano)?d.plano:'',router:d.router?{x:pc(d.router.x),y:pc(d.router.y)}:null,
+    pts:d.pts.map((p,i)=>{const n=Number(p.dbm);if(!isFinite(n))throw 0;return{id:i+1,amb:String(p.amb||'Sin nombre').slice(0,60),x:pc(p.x),y:pc(p.y),dbm:n,banda:String(p.banda)==='2.4'?'2.4':'5',nota:String(p.nota||'').slice(0,300),baj:mb(p.baj),sub:mb(p.sub)}})}};
 try{S=limpiar(JSON.parse(localStorage.getItem(KEY)))}catch{S=ejemplo()}
 const avisar=t=>$('aviso').textContent=t;
 const guardar=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{avisar('Este navegador no pudo guardar los datos. Usá "Guardar archivo" antes de cerrar.')}};
@@ -199,7 +204,7 @@ function pintar(){
   const o=[...v].sort((a,b)=>a.dbm-b.dbm), w=o[0], g=clase(w?.dbm);
   $('tit').textContent=!w?`Sin mediciones en ${banda} GHz`:g?`${w.amb} es el punto más débil: ${w.dbm} dBm`:'Buena señal en todos los puntos medidos';
   $('sub').textContent=(S.demo?'Datos de ejemplo. Subí o dibujá tu plano para empezar. ':'')+(w?`${v.length} ${v.length===1?'medición':'mediciones'} en ${banda} GHz, de la más débil a la más fuerte.`:'');
-  $('lista').innerHTML=o.map(p=>`<li><button data-id="${p.id}"><span>${esc(p.amb)}</span><b>${p.dbm} dBm</b><div class="t"><i class="${clase(p.dbm)}" style="width:${Math.min(100,Math.max(4,(p.dbm+95)/60*100))}%"></i></div>${p.nota?`<small>${esc(p.nota)}</small>`:''}</button></li>`).join('');
+  $('lista').innerHTML=o.map(p=>`<li><button data-id="${p.id}"><span>${esc(p.amb)}</span><b>${p.dbm} dBm</b><div class="t"><i class="${clase(p.dbm)}" style="width:${Math.min(100,Math.max(4,(p.dbm+95)/60*100))}%"></i></div>${vel(p)?`<small>Velocidad: ${vel(p)}</small>`:''}${p.nota?`<small>${esc(p.nota)}</small>`:''}</button></li>`).join('');
   mapa();
 }
 const rampa=[[-78,210,52,58],[-68,242,185,29],[-57,28,138,76]];
@@ -222,12 +227,18 @@ $('img').onload=mapa;
 
 // ---------- Formulario ----------
 const BOR=KEY+'-borrador';
+const nombres=()=>{const m=new Map();for(const p of S.pts)if(!m.has(clave(p.amb)))m.set(clave(p.amb),p.amb);return m};
+function chips(){ // ambientes ya cargados, para no escribir el mismo con dos nombres
+  const act=clave($('amb').value);
+  $('usados').innerHTML=[...nombres()].map(([k,n])=>`<button type="button" aria-pressed="${k===act}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}
+$('usados').onclick=e=>{const b=e.target.closest('[data-n]');if(!b)return;$('amb').value=b.dataset.n;$('err').textContent='';chips();borrador()};
+$('amb').addEventListener('input',()=>{const a=clave($('amb').value);for(const b of $('usados').children)b.setAttribute('aria-pressed',clave(b.dataset.n)===a)});
 function abrir(p){
   actual=p;$('dt').textContent=p.id?'Editar medición':'Nueva medición';
-  $('amb').value=p.amb||'';$('dbm').value=p.dbm??'';$('banda').value=p.banda||banda;$('nota').value=p.nota||'';
+  $('amb').value=p.amb||'';$('dbm').value=p.dbm??'';$('banda').value=p.banda||banda;$('nota').value=p.nota||'';$('baj').value=p.baj??'';$('sub2').value=p.sub??'';chips();
   $('err').textContent='';$('borrar').hidden=!p.id;$('dlg').showModal();$('amb').focus();
 }
-const borrador=()=>{try{sessionStorage.setItem(BOR,JSON.stringify({id:actual.id,x:actual.x,y:actual.y,amb:$('amb').value,dbm:$('dbm').value,banda:$('banda').value,nota:$('nota').value}))}catch{}};
+const borrador=()=>{try{sessionStorage.setItem(BOR,JSON.stringify({id:actual.id,x:actual.x,y:actual.y,amb:$('amb').value,dbm:$('dbm').value,banda:$('banda').value,nota:$('nota').value,baj:$('baj').value,sub:$('sub2').value}))}catch{}};
 $('f').addEventListener('input',borrador);
 $('dlg').addEventListener('close',()=>{try{sessionStorage.removeItem(BOR)}catch{}});
 $('cancelar').onclick=()=>$('dlg').close();
@@ -235,7 +246,9 @@ $('f').onsubmit=e=>{e.preventDefault();
   const n=-Math.abs(parseFloat($('dbm').value.trim().replace('−','-').replace(',','.'))), amb=$('amb').value.trim();
   if(!amb){$('err').textContent='Escribí el nombre del ambiente.';return $('amb').focus()}
   if(!(n<=-10&&n>=-100)){$('err').textContent='La señal tiene que estar entre -10 y -100 dBm.';return $('dbm').focus()}
-  marcar();const d={amb,dbm:Math.round(n),banda:$('banda').value,nota:$('nota').value.trim()};
+  const v={};for(const[i,k]of[['baj','baj'],['sub2','sub']]){const t=$(i).value.trim().replace(',','.');v[k]=mb(t);if(t&&v[k]==null){$('err').textContent='La velocidad tiene que ser un número en Mbps, por ejemplo 85.';return $(i).focus()}}
+  const otro=S.pts.find(q=>q.id!==actual.id&&clave(q.amb)===clave(amb));
+  marcar();const d={amb:otro?otro.amb:amb,dbm:Math.round(n),banda:$('banda').value,nota:$('nota').value.trim(),...v};
   const p=S.pts.find(q=>q.id===actual.id);
   if(p)Object.assign(p,d);else S.pts.push({id:Math.max(0,...S.pts.map(q=>q.id))+1,x:actual.x,y:actual.y,...d});
   banda=d.banda;$('dlg').close();avisar('');listo()};
@@ -392,16 +405,19 @@ const NOM={'':'Buena',mid:'Regular',bad:'Débil'};
 const lista=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' y '+a.at(-1);
 function porAmbiente(){ // junta las dos bandas de cada ambiente; si hay varias mediciones, usa la peor
   const m=new Map();for(const p of S.pts){const k=clave(p.amb),a=m.get(k)||{amb:p.amb,notas:[]};
-    a[p.banda]=Math.min(a[p.banda]??0,p.dbm);if(p.nota)a.notas.push(p.nota.replace(/\s+/g,' ').trim());m.set(k,a)}
+    a[p.banda]=Math.min(a[p.banda]??0,p.dbm);const w='v'+p.banda;if(vel(p)&&(!a[w]||(p.baj??1e9)<(a[w].baj??1e9)))a[w]=p;if(p.nota)a.notas.push(p.nota.replace(/\s+/g,' ').trim());m.set(k,a)}
   return[...m.values()].map(a=>({...a,mejor:Math.max(a['5']??-999,a['2.4']??-999)})).sort((a,b)=>a.mejor-b.mejor)}
 function sugerencias(A){
   const o=[],n=f=>A.filter(f).map(a=>a.amb),c=a=>a['5'],d=a=>a['2.4'];
-  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),justa=n(a=>c(a)<-65&&c(a)>=-70),f5=n(a=>c(a)==null&&d(a)<-70);
+  const mb2=a=>{const l=[a.v5?.baj,a['v2.4']?.baj].filter(x=>x!=null);return l.length?Math.max(...l):null}; // mejor bajada del ambiente
+  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),esJusta=a=>c(a)<-65&&c(a)>=-70,anda=n(a=>esJusta(a)&&mb2(a)>=25),justa=n(a=>esJusta(a)&&mb2(a)==null),lenta=n(a=>mb2(a)!=null&&mb2(a)<25),f5=n(a=>c(a)==null&&d(a)<-70);
   if(nada.length)o.push(`${lista(nada)}: señal débil en las dos bandas. Probar primero otra ubicación del router y, si no alcanza, sumar un access point conectado por cable.`);
   if(usar24.length)o.push(`${lista(usar24)}: conectar los equipos en 2.4 GHz, que ahí llega mejor que 5 GHz.`);
   if(f24.length)o.push(`${lista(f24)}: señal débil en 5 GHz. Medir 2.4 GHz antes de decidir cambios.`);
   if(f5.length)o.push(`${lista(f5)}: señal débil en 2.4 GHz. Falta medir 5 GHz.`);
   if(justa.length)o.push(`${lista(justa)}: señal con poco margen en 5 GHz. Verificar con la puerta cerrada y en el punto más alejado del router.`);
+  if(anda.length)o.push(`${lista(anda)}: la señal es regular en 5 GHz, pero la velocidad medida alcanza para video y llamadas. No hace falta cambiar nada.`);
+  if(lenta.length)o.push(`${lista(lenta)}: velocidad baja, menos de 25 Mbps de bajada. Comparar con una prueba por cable junto al router para saber si el problema es el WiFi o el servicio.`);
   if(!o.length)o.push('No hacen falta cambios: la señal es adecuada en todos los puntos medidos.');
   return o}
 function dibujo(b){ // plano + calor + puntos de una banda, como imagen
@@ -416,21 +432,21 @@ function informe(){
   const A=porAmbiente(),i=S.inf||{},cu=k=>A.filter(a=>clase(a.mejor)===k),ok=cu(''),mid=cu('mid'),bad=cu('bad'),B=['5','2.4'].filter(b=>S.pts.some(p=>p.banda===b));
   const rec=(i.rec??sugerencias(A).join('\n')).split('\n').map(t=>t.trim()).filter(Boolean);
   const falta=['5','2.4'].map(b=>[b,A.filter(a=>a[b]==null).map(a=>a.amb)]).filter(f=>f[1].length).map(([b,l])=>l.length===A.length?`Medir ${b} GHz en todos los ambientes.`:`Medir ${b} GHz en: ${lista(l)}.`);
-  if(!S.router)falta.push('Marcar en el plano la ubicación del router.');if(!i.equipo)falta.push('Indicar marca y modelo del router u ONT.');
+  if(!S.pts.some(vel))falta.push('Hacer una prueba de velocidad junto al router y en los ambientes con señal regular o débil.');if(!S.router)falta.push('Marcar en el plano la ubicación del router.');if(!i.equipo)falta.push('Indicar marca y modelo del router u ONT.');
   const f=i.fecha?i.fecha.split('-').reverse().join('/'):'',val=v=>v==null?'Sin medir':`<span class="e ${clase(v)}">${v} dBm</span>`;
   const det=[mid.length?`Regular en ${lista(mid.map(a=>a.amb))}.`:'',bad.length?`Débil en ${lista(bad.map(a=>a.amb))}.`:''].join(' ').trim();
-  return `<div class="inf"><h1>Informe de cobertura WiFi</h1><p class="datos">${[S.nombre,f&&'Medición: '+f,i.tec&&'Técnico: '+i.tec,i.equipo&&'Equipo: '+i.equipo].filter(Boolean).map(esc).join('<br>')}${S.demo?'<br>Datos de ejemplo':''}</p>
+  return `<div class="inf"><h1>Informe de cobertura WiFi</h1><p class="datos">${[S.nombre,f&&'Medición: '+f,i.tec&&'Técnico: '+i.tec,i.equipo&&'Equipo: '+i.equipo,i.plan&&'Velocidad contratada: '+i.plan].filter(Boolean).map(esc).join('<br>')}${S.demo?'<br>Datos de ejemplo':''}</p>
 <div class="fin"><b>${ok.length===A.length?'La señal es buena en todos los ambientes medidos':`La señal es buena en ${ok.length} de ${A.length} ambientes`}</b>${esc(det)}${B.length===1?` Resultado basado solo en ${B[0]} GHz.`:''}</div>
 <h2>Recomendaciones</h2><ul>${rec.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>
 ${S.plano&&$('img').naturalWidth?`<h2>Mapa de cobertura</h2>${B.map(b=>`<figure><figcaption>Banda de ${b} GHz</figcaption><img alt="Plano con las mediciones en ${b} GHz" src="${dibujo(b)}"></figure>`).join('')}`:''}
-<h2>Mediciones por ambiente</h2><table><thead><tr><th>Ambiente</th><th>5 GHz</th><th>2.4 GHz</th></tr></thead><tbody>${A.map(a=>`<tr><td><b>${esc(a.amb)}</b>${[...new Set(a.notas)].map(n=>`<small>${esc(n)}</small>`).join('')}</td><td class="n">${val(a['5'])}</td><td class="n">${val(a['2.4'])}</td></tr>`).join('')}</tbody></table>
+<h2>Mediciones por ambiente</h2><table><thead><tr><th>Ambiente</th><th>5 GHz</th><th>2.4 GHz</th></tr></thead><tbody>${A.map(a=>`<tr><td><b>${esc(a.amb)}</b>${[...new Set(a.notas)].map(n=>`<small>${esc(n)}</small>`).join('')}</td><td class="n">${val(a['5'])}${a.v5?`<small>${vel(a.v5)}</small>`:''}</td><td class="n">${val(a['2.4'])}${a['v2.4']?`<small>${vel(a['v2.4'])}</small>`:''}</td></tr>`).join('')}</tbody></table>
 ${falta.length?`<h2>Pendiente para completar el informe</h2><ul>${falta.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>`:''}
-<p class="pie">Buena: -65 dBm o mejor. Regular: -66 a -70. Débil: menos de -70. Cada ambiente se evalúa por su mejor banda. El color del mapa es una estimación entre los puntos medidos y no calcula paredes. La intensidad de señal no mide velocidad ni interferencias.</p></div>`}
+<p class="pie">Buena: -65 dBm o mejor. Regular: -66 a -70. Débil: menos de -70. Cada ambiente se evalúa por su mejor banda. El color del mapa es una estimación entre los puntos medidos y no calcula paredes. Si un ambiente tiene varias mediciones, se muestra la peor. La velocidad se indica como bajada / subida.</p></div>`}
 const verInforme=()=>{$('ihoja').innerHTML=informe()};
-const cargarInf=()=>{const i=S.inf||{};$('itec').value=i.tec||'';$('iequipo').value=i.equipo||'';$('ifecha').value=i.fecha||'';$('irec').value=i.rec??sugerencias(porAmbiente()).join('\n');$('iauto').disabled=i.rec==null};
+const cargarInf=()=>{const i=S.inf||{};$('itec').value=i.tec||'';$('iequipo').value=i.equipo||'';$('iplan').value=i.plan||'';$('ifecha').value=i.fecha||'';$('irec').value=i.rec??sugerencias(porAmbiente()).join('\n');$('iauto').disabled=i.rec==null};
 $('informe').onclick=async()=>{try{await $('img').decode()}catch{}$('iav').textContent='';cargarInf();verInforme();$('di').showModal();$('di').scrollTop=0};
 $('icerrar').onclick=()=>$('di').close();
-for(const[id,k]of[['itec','tec'],['iequipo','equipo'],['ifecha','fecha'],['irec','rec']])$(id).oninput=()=>{S.inf={...S.inf,[k]:$(id).value};guardar();if(k==='rec')$('iauto').disabled=false;verInforme()};
+for(const[id,k]of[['itec','tec'],['iequipo','equipo'],['iplan','plan'],['ifecha','fecha'],['irec','rec']])$(id).oninput=()=>{S.inf={...S.inf,[k]:$(id).value};guardar();if(k==='rec')$('iauto').disabled=false;verInforme()};
 $('iauto').onclick=()=>{S.inf={...S.inf,rec:null};guardar();cargarInf();verInforme()};
 $('ibajar').onclick=()=>bajar('informe-'+archivo()+'.html',`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Informe de cobertura WiFi</title><style>body{margin:0 auto;max-width:900px;background:#fff}@page{size:A4;margin:15mm}${$('cssinf').textContent}</style></head><body>${informe()}</body></html>`,'text/html',t=>$('iav').textContent=t);
 
