@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relevamiento de cobertura WiFi</title>
+<meta name="claude:search" content="Herramienta para relevar la cobertura WiFi de una casa o local. Se sube la imagen del plano o se dibuja ahí mismo con ambientes rectangulares en metros, se toca cada lugar medido y se anota la señal en dBm, la banda y una nota. Muestra puntos de color, un mapa de calor estimado y la lista de ambientes del más débil al más fuerte. Arma un informe con conclusión, mapas, tabla y recomendaciones para bajar. Similar a un site survey o heatmap WiFi.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10172e);--ink:light-dark(#14204a,#e9edff);--soft:light-dark(#53608a,#a9b4dc);--line:light-dark(#c9d0e6,#34406b);--blue:#2340a8;--field:light-dark(#fff,#19223f);--act:light-dark(#2340a8,#a9bcff);--ok:#1c8a4c;--mid:#f2b91d;--bad:#d2343a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button,.file{min-height:44px;padding:8px 14px;border:1.5px solid var(--line);border-radius:6px;background:var(--field);cursor:pointer;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--blue);border-color:var(--blue);color:#fff}
+input,select,textarea{width:100%;min-height:44px;padding:9px 11px;border:1.5px solid var(--line);border-radius:6px;background:var(--field);font-size:16px}
+:focus-visible,.file:focus-within{outline:3px solid var(--mid);outline-offset:2px}
+[hidden]{display:none!important}
+.pad{padding-inline:max(16px,calc((100vw - 1240px)/2))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--blue);color:#fff;padding-block:18px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:end;justify-content:space-between}
+h1{margin:0;font-size:clamp(26px,4vw,36px);line-height:1.05;font-weight:800}
+header label{flex:0 1 320px;font-size:14px}
+header input{background:#fff;color:#14204a;border-color:#fff;font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding-block:14px}
+.seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0;border-left:0}
+[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header class="pad"><h1>Relevamiento de cobertura WiFi</h1><label>Nombre del relevamiento<input id="nombre" maxlength="80" autocomplete="off"></label></header>
+<div class="bar pad">
+<label class="file"><input id="plano" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;min-height:0;height:1px;padding:0">Subir plano</label>
+<button id="dibujar">Dibujar plano</button>
+<div class="seg" role="group" aria-label="Banda que se muestra"><button id="b5" data-b="5">5 GHz</button><button id="b2" data-b="2.4">2.4 GHz</button></div>
+<button id="calor">Mapa de calor</button>
+<button id="router">Ubicar router</button>
+<button id="deshacer">Deshacer</button>
+</div>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:24px;padding-bottom:36px;align-items:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+#guia{margin:0 0 8px;font-weight:600}
+#hoja{position:relative;background:#fff;border:1.5px solid var(--line);cursor:crosshair;overflow:hidden;user-select:none;-webkit-user-select:none}
+#hoja img{display:block;width:100%;height:auto;pointer-events:none}
+#hoja canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.5;pointer-events:none}
+.pt{position:absolute;transform:translate(-50%,-50%);width:44px;height:44px;min-height:0;padding:0;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 5px #0007;font-size:15px;font-weight:800;touch-action:none;color:#fff;background:var(--ok)}
+.pt.mid{background:var(--mid);color:#241a00}.pt.bad{background:var(--bad)}
+.rt{border-radius:8px;background:#14204a;width:58px;height:32px;font-size:13px}
+#vacio{border:2px dashed var(--line);padding:60px 20px;text-align:center}
+#ley{display:flex;flex-wrap:wrap;gap:4px 18px;margin:10px 0 0;font-size:14px;color:var(--soft)}
+#ley i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px}
+</style>
+<main class="pad">
+<section aria-label="Plano">
+<p id="guia" role="status"></p>
+<div id="hoja"><img id="img" alt="Plano del lugar"><canvas id="mapa"></canvas><div id="capa"></div></div>
+<div id="vacio" hidden>Subí una imagen del plano (JPG o PNG) o tocá «Dibujar plano» para armarlo acá mismo.</div>
+<p id="ley"><span><i style="background:var(--ok)"></i>Buena: -60 dBm o mejor</span><span><i style="background:var(--mid)"></i>Regular: -61 a -70</span><span><i style="background:var(--bad)"></i>Débil: menos de -70</span><span>El mapa de calor es una estimación entre los puntos medidos: no calcula paredes.</span></p>
+</section>
+
+<style>
+aside h2{margin:0 0 4px;font-size:24px;line-height:1.15;font-weight:800}
+aside p{margin:0 0 12px;color:var(--soft)}
+#lista{list-style:none;margin:0 0 14px;padding:0;border-top:2px solid var(--ink)}
+#lista button{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 0}
+#lista b{font-size:18px;font-weight:800;white-space:nowrap}#lista span{overflow-wrap:anywhere}
+#lista small{grid-column:1/-1;font-size:14px;font-weight:400;color:var(--soft);overflow-wrap:anywhere}
+.t{grid-column:1/-1;height:6px;background:var(--line)}.t i{display:block;height:100%;background:var(--ok)}.t .mid{background:var(--mid)}.t .bad{background:var(--bad)}
+.acc{display:flex;flex-wrap:wrap;gap:8px}
+#aviso{margin-top:12px;color:var(--ink);font-weight:600}
+</style>
+<aside aria-label="Mediciones">
+<h2 id="tit"></h2><p id="sub"></p>
+<ul id="lista"></ul>
+<div class="acc"><button class="main" id="agregar">Agregar medición</button><button id="informe">Ver informe</button><button id="exportar">Guardar archivo</button>
+<label class="file"><input id="abrir" type="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;min-height:0;height:1px;padding:0">Abrir archivo</label><button id="nuevo">Empezar de cero</button></div>
+<p id="aviso" role="status"></p>
+</aside>
+</main>
+
+<style>
+dialog{width:min(440px,calc(100vw - 24px));border:0;border-radius:10px;padding:20px;background:var(--bg);color:var(--ink);box-shadow:0 12px 50px #0008}
+dialog::backdrop{background:#0a1026a6}
+dialog h2{margin:0 0 12px;font-size:22px}
+form{display:grid;gap:12px}form label{font-weight:600;font-size:15px}form small{font-weight:400;color:var(--soft);font-size:14px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#err{margin:0;color:light-dark(#b3202a,#ff9a9e);font-weight:600}
+</style>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt"></h2>
+<form id="f" novalidate>
+<label>Ambiente<input id="amb" maxlength="60" placeholder="Comedor" autocomplete="off"></label>
+<div class="two"><label>Señal (dBm)<input id="dbm" inputmode="numeric" autocomplete="off" placeholder="-65"></label>
+<label>Banda<select id="banda"><option value="5">5 GHz</option><option value="2.4">2.4 GHz</option></select></label></div>
+<small>Podés escribir 65 o -65, es lo mismo.</small>
+<label>Nota<textarea id="nota" rows="2" maxlength="300" placeholder="Pared de ladrillo, puerta cerrada…"></textarea></label>
+<p id="err" role="alert"></p>
+<div class="acc"><button class="main">Guardar</button><button type="button" id="cancelar">Cancelar</button><button type="button" id="borrar">Eliminar</button></div>
+</form></dialog>
+
+<style>
+#dd{width:min(1000px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);padding:16px}
+#dd p{margin:0 0 10px}#dd .acc{align-items:end;margin-bottom:10px}
+#dd label{font-weight:600;font-size:15px}
+#dsvg{display:block;width:100%;height:auto;max-height:56dvh;background:#fff;border:1.5px solid var(--line);touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+#dsvg [data-k]{cursor:move}#dsvg [data-h]{cursor:nwse-resize}
+#dcampos{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto auto;gap:10px;align-items:end;margin:12px 0}
+#dcampos .chk{display:flex;align-items:center;gap:8px;min-height:44px}#dext{width:22px;min-height:22px;height:22px;padding:0;accent-color:var(--blue)}
+@media(max-width:700px){#dcampos{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#dcampos label:first-child{grid-column:1/-1}}
+</style>
+<dialog id="dd" aria-labelledby="ddt"><h2 id="ddt">Dibujar plano</h2>
+<p>Arrastrá sobre la grilla para crear un ambiente. Cada cuadro es 1 metro. Movelo arrastrándolo y cambiá el tamaño desde la esquina azul.</p>
+<div class="acc"><button id="dmas">Agregar ambiente</button><button id="datras">Deshacer</button><label>Espacio de dibujo<select id="desp"><option value="10">10 x 7 m</option><option value="16">16 x 11 m</option><option value="24">24 x 17 m</option><option value="40">40 x 28 m</option></select></label></div>
+<svg id="dsvg" role="group" aria-label="Ambientes del plano"></svg>
+<div id="dcampos"><label>Ambiente<input id="dn" maxlength="30" autocomplete="off" placeholder="Comedor"></label><label>Ancho (m)<input id="dw" inputmode="decimal" autocomplete="off"></label><label>Largo (m)<input id="dh" inputmode="decimal" autocomplete="off"></label><label class="chk"><input id="dext" type="checkbox">Aire libre</label><button id="dborrar">Eliminar</button></div>
+<p id="dav" role="status"></p>
+<div class="acc" style="margin:0"><button class="main" id="dusar">Usar este plano</button><button id="dcancelar">Cancelar</button></div>
+</dialog>
+
+<style>
+#di{width:min(900px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);padding:16px}
+#di>.acc{align-items:center;margin-bottom:12px}#dit{margin:0 auto 0 0}#ihoja h2{margin:30px 0 10px}
+#di details{border-block:1px solid var(--line);margin-bottom:14px}#di summary{min-height:44px;padding:10px 0;font-weight:600;cursor:pointer}
+#di .campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;padding-bottom:14px}#di .campos label{font-weight:600;font-size:15px}#di .ancho{grid-column:1/-1}
+#ihoja{border:1px solid var(--line);background:#fff}
+</style>
+<style id="cssinf">
+.inf{background:#fff;color:#14204a;font:16px/1.5 Overpass,Arial,sans-serif;padding:clamp(16px,5vw,44px);color-scheme:light}
+.inf *{box-sizing:border-box}.inf h1{font-size:30px;line-height:1.1;margin:0 0 6px;font-weight:800}
+.inf h2{font-size:20px;line-height:1.2;margin:30px 0 10px;font-weight:800}
+.inf .datos{margin:0;color:#53608a;overflow-wrap:anywhere}
+.inf .fin{background:#2340a8;color:#fff;padding:18px 20px;margin:22px 0 0}.inf .fin b{display:block;font-size:24px;line-height:1.2;margin-bottom:4px}
+.inf figure{margin:0 0 18px;break-inside:avoid}.inf img{display:block;width:100%;height:auto;border:1px solid #c9d0e6}.inf figcaption{font-weight:700;margin-bottom:6px}
+.inf table{width:100%;border-collapse:collapse;font-size:15px}.inf th,.inf td{text-align:left;padding:9px 8px 9px 0;border-bottom:1px solid #c9d0e6;vertical-align:top;overflow-wrap:anywhere}.inf th{border-bottom:2px solid #14204a}.inf tr{break-inside:avoid}
+.inf td small{display:block;color:#53608a;font-size:14px}.inf td.n{white-space:nowrap}
+.inf .e{display:inline-block;padding:2px 9px;border-radius:4px;color:#fff;background:#1c8a4c;font-weight:700;font-size:14px}.inf .e.mid{background:#f2b91d;color:#241a00}.inf .e.bad{background:#d2343a}
+.inf ul{margin:0;padding-left:20px}.inf li{margin-bottom:7px;overflow-wrap:anywhere}.inf .pie{margin:28px 0 0;padding-top:12px;border-top:1px solid #c9d0e6;font-size:14px;color:#53608a}
+@media print{.inf{padding:0}.inf .fin,.inf .e{-webkit-print-color-adjust:exact;print-color-adjust:exact}.inf h2{break-after:avoid}}
+</style>
+<dialog id="di" aria-labelledby="dit"><div class="acc"><h2 id="dit">Informe</h2><button class="main" id="ibajar">Bajar informe</button><button id="icerrar">Cerrar</button></div>
+<p id="iav" role="status"></p>
+<details><summary>Completar datos y recomendaciones</summary><div class="campos">
+<label>Técnico<input id="itec" maxlength="80" autocomplete="off"></label><label>Router u ONT<input id="iequipo" maxlength="120" autocomplete="off" placeholder="Marca y modelo"></label><label>Fecha de la medición<input id="ifecha" type="date"></label>
+<label class="ancho">Recomendaciones (una por renglón)<textarea id="irec" rows="6" maxlength="3000"></textarea></label>
+<button id="iauto">Volver al texto automático</button></div></details>
+<div id="ihoja"></div></dialog>
+
+<script>
+{
+const $=i=>document.getElementById(i), KEY='cobertura-wifi-v1';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const clave=t=>t.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const clase=d=>d>=-60?'':d>=-70?'mid':'bad';
+
+// ---------- Plano y datos de ejemplo ----------
+const sala=(x,y,w,h,n)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#14204a" stroke-width="9"/><text x="${x+18}" y="${y+38}" font-family="sans-serif" font-size="24" fill="#53608a">${n}</text>`;
+const abre=(x,y,w,h)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/>`;
+const planoEj='data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="680" viewBox="0 0 1000 680"><rect width="1000" height="680" fill="#fff"/>${sala(30,30,300,260,'Dormitorio')}${sala(330,30,330,350,'Comedor')}${sala(30,290,300,170,'Cocina')}${sala(660,30,310,350,'Galería')}<rect x="30" y="460" width="940" height="190" fill="none" stroke="#14204a" stroke-width="3" stroke-dasharray="12 9"/><path d="M330 380V460H660V380" fill="none" stroke="#14204a" stroke-width="9"/><text x="48" y="500" font-family="sans-serif" font-size="24" fill="#53608a">Patio</text>${abre(322,180,16,70)}${abre(322,330,16,60)}${abre(652,190,16,90)}${abre(450,452,90,16)}${abre(430,372,110,16)}</svg>`);
+const ejemplo=()=>({nombre:'Casa de ejemplo',demo:true,plano:planoEj,router:{x:42,y:16},pts:[
+[1,'Comedor',50,34,-48,'5','Junto al router'],[2,'Dormitorio',17,24,-63,'5','Puerta cerrada'],[3,'Cocina',17,56,-69,'5',''],[4,'Galería',82,32,-67,'5','Pared de ladrillo'],[5,'Patio',82,84,-79,'5','Se corta'],
+[6,'Comedor',50,34,-42,'2.4',''],[7,'Dormitorio',17,24,-52,'2.4',''],[8,'Cocina',17,56,-58,'2.4',''],[9,'Galería',82,32,-57,'2.4',''],[10,'Patio',82,84,-68,'2.4','Navega bien']
+].map(([id,amb,x,y,dbm,banda,nota])=>({id,amb,x,y,dbm,banda,nota}))});
+
+// ---------- Estado ----------
+let S, banda='5', calor=true, modo='medir', hist=[], actual=null;
+const limpiarDib=d=>({W:[10,16,24,40].includes(Number(d.W))?Number(d.W):16,r:d.r.map((q,i)=>{const o={id:i+1,n:String(q.n||'').replace(/[\x00-\x1f]/g,' ').slice(0,30),ext:!!q.ext};for(const k of'xywh'){o[k]=Number(q[k]);if(!isFinite(o[k])||o[k]<0)throw 0}return o})});
+const limpiar=d=>{ // valida lo que viene de un archivo o del navegador
+  if(!d||!Array.isArray(d.pts))throw 0;
+  const pc=v=>{v=Number(v);if(!isFinite(v))throw 0;return Math.min(100,Math.max(0,v))};
+  const m=d.marco, nm=v=>{v=Number(v);if(!isFinite(v))throw 0;return v};
+  const conDib=d.dib&&Array.isArray(d.dib.r)&&m&&nm(m.w)>0&&nm(m.h)>0;
+  const f=d.inf||{};
+  return{inf:{tec:String(f.tec||'').slice(0,80),equipo:String(f.equipo||'').slice(0,120),fecha:/^\d{4}-\d\d-\d\d$/.test(f.fecha)?f.fecha:'',rec:typeof f.rec==='string'?f.rec.slice(0,3000):null},dib:conDib?limpiarDib(d.dib):null,marco:conDib?{x:nm(m.x),y:nm(m.y),w:nm(m.w),h:nm(m.h)}:null,nombre:String(d.nombre||'').slice(0,80),demo:!!d.demo,plano:/^data:image\//.test(d.plano)?d.plano:'',router:d.router?{x:pc(d.router.x),y:pc(d.router.y)}:null,
+    pts:d.pts.map((p,i)=>{const n=Number(p.dbm);if(!isFinite(n))throw 0;return{id:i+1,amb:String(p.amb||'Sin nombre').slice(0,60),x:pc(p.x),y:pc(p.y),dbm:n,banda:String(p.banda)==='2.4'?'2.4':'5',nota:String(p.nota||'').slice(0,300)}})}};
+try{S=limpiar(JSON.parse(localStorage.getItem(KEY)))}catch{S=ejemplo()}
+const avisar=t=>$('aviso').textContent=t;
+const guardar=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{avisar('Este navegador no pudo guardar los datos. Usá "Guardar archivo" antes de cerrar.')}};
+const marcar=()=>{hist.push({...S,pts:S.pts.map(p=>({...p}))});if(hist.length>40)hist.shift()};
+const listo=()=>{guardar();pintar()};
+
+// ---------- Dibujo ----------
+const visibles=()=>S.pts.filter(p=>p.banda===banda);
+function pintar(){
+  const v=visibles(), hay=!!S.plano;
+  if(document.activeElement!==$('nombre'))$('nombre').value=S.nombre;
+  $('hoja').hidden=!hay;$('vacio').hidden=hay;$('agregar').disabled=$('router').disabled=!hay;
+  if(hay&&$('img').getAttribute('src')!==S.plano)$('img').src=S.plano;
+  $('b5').setAttribute('aria-pressed',banda==='5');$('b2').setAttribute('aria-pressed',banda==='2.4');
+  $('calor').setAttribute('aria-pressed',calor);$('router').setAttribute('aria-pressed',modo==='router');
+  $('deshacer').disabled=!hist.length;$('informe').disabled=!S.pts.length;$('dibujar').textContent=S.dib?'Editar plano':'Dibujar plano';
+  $('guia').textContent=!hay?'Primero subí o dibujá el plano.':modo==='router'?'Tocá en el plano dónde está el router.':'Tocá el plano en el lugar donde mediste. Arrastrá un punto para moverlo.';
+  $('capa').innerHTML=(S.router?`<button class="pt rt" data-r style="left:${S.router.x}%;top:${S.router.y}%">Router</button>`:'')+
+    v.map(p=>`<button class="pt ${clase(p.dbm)}" data-id="${p.id}" style="left:${p.x}%;top:${p.y}%" aria-label="${esc(p.amb)}, ${p.dbm} dBm. Editar">${p.dbm}</button>`).join('');
+  const o=[...v].sort((a,b)=>a.dbm-b.dbm), w=o[0], g=clase(w?.dbm);
+  $('tit').textContent=!w?`Sin mediciones en ${banda} GHz`:g?`${w.amb} es el punto más débil: ${w.dbm} dBm`:'Buena señal en todos los puntos medidos';
+  $('sub').textContent=(S.demo?'Datos de ejemplo. Subí o dibujá tu plano para empezar. ':'')+(w?`${v.length} ${v.length===1?'medición':'mediciones'} en ${banda} GHz, de la más débil a la más fuerte.`:'');
+  $('lista').innerHTML=o.map(p=>`<li><button data-id="${p.id}"><span>${esc(p.amb)}</span><b>${p.dbm} dBm</b><div class="t"><i class="${clase(p.dbm)}" style="width:${Math.min(100,Math.max(4,(p.dbm+95)/60*100))}%"></i></div>${p.nota?`<small>${esc(p.nota)}</small>`:''}</button></li>`).join('');
+  mapa();
+}
+const rampa=[[-80,210,52,58],[-65,242,185,29],[-52,28,138,76]];
+const color=d=>{if(d<=-80)return rampa[0].slice(1);if(d>=-52)return rampa[2].slice(1);const i=d<-65?0:1,a=rampa[i],b=rampa[i+1],t=(d-a[0])/(b[0]-a[0]);return[1,2,3].map(k=>a[k]+(b[k]-a[k])*t)};
+// Interpolación por distancia inversa (IDW). Se desvanece lejos de los puntos medidos.
+function campo(c,v,r){
+  const W=100,H=Math.max(1,Math.round(W*r)),dist=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)*r);
+  c.width=W;c.height=H;const x=c.getContext('2d'),d=x.createImageData(W,H);
+  const R=Math.max(12,...v.map(p=>Math.min(...v.filter(q=>q!==p).map(q=>dist(p,q)))))*.8;
+  for(let j=0;j<H;j++)for(let i=0;i<W;i++){
+    let n=0,s=0,m=1e9;for(const p of v){const dx=i+.5-p.x,dy=j+.5-p.y*r,e=dx*dx+dy*dy,k=1/(e+4);n+=k*p.dbm;s+=k;if(e<m)m=e}
+    const q=color(n/s),o=(j*W+i)*4;d.data[o]=q[0];d.data[o+1]=q[1];d.data[o+2]=q[2];d.data[o+3]=255*Math.min(1,Math.max(0,1-(Math.sqrt(m)-R)/(R*.6)))}
+  x.putImageData(d,0,0);return c}
+function mapa(){
+  const c=$('mapa'), im=$('img'), v=visibles();
+  c.hidden=!calor||v.length<3||!S.plano;
+  if(!c.hidden&&im.naturalWidth)campo(c,v,im.naturalHeight/im.naturalWidth);
+}
+$('img').onload=mapa;
+
+// ---------- Formulario ----------
+const BOR=KEY+'-borrador';
+function abrir(p){
+  actual=p;$('dt').textContent=p.id?'Editar medición':'Nueva medición';
+  $('amb').value=p.amb||'';$('dbm').value=p.dbm??'';$('banda').value=p.banda||banda;$('nota').value=p.nota||'';
+  $('err').textContent='';$('borrar').hidden=!p.id;$('dlg').showModal();$('amb').focus();
+}
+const borrador=()=>{try{sessionStorage.setItem(BOR,JSON.stringify({id:actual.id,x:actual.x,y:actual.y,amb:$('amb').value,dbm:$('dbm').value,banda:$('banda').value,nota:$('nota').value}))}catch{}};
+$('f').addEventListener('input',borrador);
+$('dlg').addEventListener('close',()=>{try{sessionStorage.removeItem(BOR)}catch{}});
+$('cancelar').onclick=()=>$('dlg').close();
+$('f').onsubmit=e=>{e.preventDefault();
+  const n=-Math.abs(parseFloat($('dbm').value.trim().replace('−','-').replace(',','.'))), amb=$('amb').value.trim();
+  if(!amb){$('err').textContent='Escribí el nombre del ambiente.';return $('amb').focus()}
+  if(!(n<=-10&&n>=-100)){$('err').textContent='La señal tiene que estar entre -10 y -100 dBm.';return $('dbm').focus()}
+  marcar();const d={amb,dbm:Math.round(n),banda:$('banda').value,nota:$('nota').value.trim()};
+  const p=S.pts.find(q=>q.id===actual.id);
+  if(p)Object.assign(p,d);else S.pts.push({id:Math.max(0,...S.pts.map(q=>q.id))+1,x:actual.x,y:actual.y,...d});
+  banda=d.banda;$('dlg').close();avisar('');listo()};
+$('borrar').onclick=()=>{marcar();S.pts=S.pts.filter(p=>p.id!==actual.id);$('dlg').close();avisar('Medición eliminada. Podés recuperarla con Deshacer.');listo()};
+const editar=e=>{const b=e.target.closest('[data-id]');if(b)abrir(S.pts.find(p=>p.id==b.dataset.id))};
+$('lista').onclick=editar;
+$('agregar').onclick=()=>{abrir({x:50,y:50});avisar('El punto nuevo aparece en el centro. Arrastralo a su lugar.')};
+
+// ---------- Tocar y arrastrar en el plano ----------
+let arr=null, movio=false;
+const pos=e=>{const r=$('hoja').getBoundingClientRect(),k=v=>Math.round(Math.min(100,Math.max(0,v))*10)/10;return{x:k((e.clientX-r.left)/r.width*100),y:k((e.clientY-r.top)/r.height*100)}};
+$('hoja').addEventListener('pointerdown',e=>{movio=false;const b=e.target.closest('.pt');if(!b)return;b.setPointerCapture(e.pointerId);arr={b,x:e.clientX,y:e.clientY}});
+$('hoja').addEventListener('pointermove',e=>{if(!arr)return;
+  if(!movio&&Math.hypot(e.clientX-arr.x,e.clientY-arr.y)<6)return;
+  movio=true;const q=pos(e);arr.b.style.left=q.x+'%';arr.b.style.top=q.y+'%';arr.q=q});
+$('hoja').addEventListener('pointerup',()=>{if(arr&&movio&&arr.q){marcar();if('r'in arr.b.dataset)S.router=arr.q;else Object.assign(S.pts.find(p=>p.id==arr.b.dataset.id),arr.q);const a=arr;arr=null;setTimeout(listo);return a}arr=null});
+$('hoja').addEventListener('pointercancel',()=>{arr=null;movio=false;pintar()});
+$('hoja').addEventListener('click',e=>{if(movio){movio=false;return}
+  if(modo==='router'){marcar();S.router=pos(e);modo='medir';return listo()}
+  if(e.target.closest('[data-id]'))return editar(e);
+  if(e.target.closest('[data-r]'))return;
+  const q=pos(e), h=$('hoja'), r=h.clientHeight/h.clientWidth, dd=p=>Math.hypot(p.x-q.x,(p.y-q.y)*r);
+  const c=S.pts.filter(p=>p.banda!==banda&&dd(p)<7&&!visibles().some(o=>clave(o.amb)===clave(p.amb))).sort((a,b)=>dd(a)-dd(b))[0];
+  abrir(c?{x:c.x,y:c.y,amb:c.amb}:{...q,amb:ambienteEn(q)})});
+
+// ---------- Barra ----------
+for(const b of document.querySelectorAll('[data-b]'))b.onclick=()=>{banda=b.dataset.b;pintar()};
+$('calor').onclick=()=>{calor=!calor;pintar()};
+$('router').onclick=()=>{modo=modo==='router'?'medir':'router';pintar()};
+$('deshacer').onclick=()=>{S=hist.pop();avisar('');listo()};
+$('nombre').oninput=()=>{S.nombre=$('nombre').value;guardar()};
+$('nuevo').onclick=()=>{marcar();S={nombre:'',demo:false,plano:'',router:null,pts:[]};avisar('Relevamiento vacío. Si fue sin querer, tocá Deshacer.');listo()};
+$('plano').onchange=async e=>{const a=e.target.files[0];e.target.value='';if(!a)return;
+  const u=URL.createObjectURL(a);
+  try{const i=new Image();i.src=u;await i.decode();
+    const k=Math.min(1,1400/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');
+    c.width=Math.round(i.naturalWidth*k);c.height=Math.round(i.naturalHeight*k);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(i,0,0,c.width,c.height);
+    marcar();if(S.demo)S={nombre:'',demo:false,plano:'',router:null,pts:[]};
+    S.plano=c.toDataURL('image/jpeg',.82);S.dib=S.marco=null;avisar('Plano cargado.');listo();
+  }catch{avisar('No se pudo leer esa imagen. Probá con un JPG o PNG. Si es un PDF, sacale una captura.')}
+  URL.revokeObjectURL(u)};
+
+// ---------- Guardar y abrir archivo ----------
+const enClaude=!!window.claude?.use;
+const bajadas=enClaude?window.claude.use('downloads').catch(()=>null):null;
+const archivo=()=>(S.nombre||'relevamiento').normalize('NFD').replace(/[^\w ]/g,'').trim().replace(/\s+/g,'-').toLowerCase()||'relevamiento';
+async function bajar(filename,data,type,decir){
+  try{
+    if(enClaude){const d=await bajadas;if(!d)return decir('En esta vista no se pueden bajar archivos.');await d.save({filename,data})}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+    decir('Archivo listo: '+filename);
+  }catch{decir('No se guardó el archivo.')}}
+$('exportar').onclick=()=>bajar(archivo()+'.json',JSON.stringify({...S,version:1},null,1),'application/json',avisar);
+$('abrir').onchange=async e=>{const a=e.target.files[0];e.target.value='';if(!a)return;
+  try{const d=limpiar(JSON.parse(await a.text()));marcar();S=d;avisar('Relevamiento abierto.');listo()}
+  catch{avisar('Ese archivo no es un relevamiento guardado con esta app.')}};
+
+// ---------- Dibujador de planos (medidas en metros) ----------
+const U=50, DIB=KEY+'-dibujo';
+let D={W:16,r:[]}, dhist=[], sel=null, g=null, ultimo='';
+const alto=()=>Math.round(D.W*.7), red=(v,p=.25)=>Math.round(v/p)*p, lim=(v,a,b)=>Math.min(b,Math.max(a,v)), dos=v=>Math.round(v*100)/100;
+const elegido=()=>D.r.find(q=>q.id===sel);
+const salaSvg=(q,f)=>{const t=Math.min(f,q.w*U*1.5/Math.max(5,q.n.length));
+  return `<rect x="${q.x*U}" y="${q.y*U}" width="${q.w*U}" height="${q.h*U}" fill="#fff" fill-opacity="0" stroke="#14204a" stroke-width="${f*(q.ext?.14:.34)}"${q.ext?` stroke-dasharray="${f*.5} ${f*.4}"`:''}/><text x="${q.x*U+f*.7}" y="${q.y*U+f*1.4}" font-family="sans-serif" font-size="${t}" fill="#53608a">${esc(q.n)}</text>`};
+function dpintar(campos=true){
+  const W=D.W*U,H=alto()*U,f=D.W*U*.024,s=elegido(),sv=$('dsvg');
+  sv.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  let l='';for(let i=1;i<D.W;i++)l+=`M${i*U} 0V${H}`;for(let i=1;i<alto();i++)l+=`M0 ${i*U}H${W}`;
+  const orden=[...D.r].sort((a,b)=>(a.id===sel)-(b.id===sel)||b.w*b.h-a.w*a.h);
+  sv.innerHTML=`<path d="${l}" stroke="#dfe4f2" stroke-width="${W/900}" fill="none"/>`+orden.map(q=>`<g data-k="${q.id}" tabindex="0" role="button" aria-label="${esc(q.n||'Ambiente')}, ${q.w} por ${q.h} metros">${q.id===sel?`<rect x="${q.x*U}" y="${q.y*U}" width="${q.w*U}" height="${q.h*U}" fill="#2340a8" fill-opacity=".14"/>`:''}${salaSvg(q,f)}</g>`).join('')+
+    (s?`<text x="${(s.x+s.w/2)*U}" y="${(s.y+s.h/2)*U+f*.4}" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="${f}" fill="#2340a8" pointer-events="none">${dos(s.w)} x ${dos(s.h)} m</text><circle data-h cx="${(s.x+s.w)*U}" cy="${(s.y+s.h)*U}" r="${f*1.5}" fill="transparent"/><circle data-h cx="${(s.x+s.w)*U}" cy="${(s.y+s.h)*U}" r="${f*.6}" fill="#2340a8" stroke="#fff" stroke-width="${f*.15}"/>`:'');
+  $('datras').disabled=!dhist.length;$('desp').value=D.W;$('dusar').disabled=!D.r.length;
+  for(const i of['dn','dw','dh','dext','dborrar'])$(i).disabled=!s;
+  if(campos){$('dn').value=s?.n??'';$('dw').value=s?dos(s.w):'';$('dh').value=s?dos(s.h):'';$('dext').checked=!!s?.ext}
+}
+const copia=()=>JSON.stringify(D);
+const dmarcar=(a=copia())=>{dhist.push(a);if(dhist.length>40)dhist.shift()};
+const dlisto=()=>{try{localStorage.setItem(DIB,copia())}catch{}$('dav').textContent='';dpintar()};
+const dabrir=d=>{D=d;dhist=[];sel=null;$('dav').textContent='';dpintar();$('dd').showModal()};
+const dcerrar=()=>{try{localStorage.removeItem(DIB)}catch{}$('dd').close()};
+// Pega un borde a la pared vecina si está cerca; si no, a la grilla de 25 cm
+const iman=(v,eje,lado,id)=>{let m=.3,o=null;for(const q of D.r)if(q.id!==id)for(const e of[q[eje],q[eje]+q[lado]])if(Math.abs(e-v)<m){m=Math.abs(e-v);o=e}return o};
+const nuevoId=()=>Math.max(0,...D.r.map(q=>q.id))+1;
+const nombreNuevo=()=>'Ambiente '+nuevoId();
+const mt=e=>{const m=$('dsvg').getScreenCTM().inverse(),q=new DOMPoint(e.clientX,e.clientY).matrixTransform(m);return{x:lim(q.x/U,0,D.W),y:lim(q.y/U,0,alto())}};
+const borde=(v,eje,lado,id)=>iman(v,eje,lado,id)??red(v);
+$('dsvg').addEventListener('pointerdown',e=>{if(e.button||g)return;const q=mt(e),k=e.target.closest('[data-k]'),h=e.target.closest('[data-h]');
+  $('dsvg').setPointerCapture(e.pointerId);
+  if(h&&elegido())g={t:'tam',antes:copia()};
+  else if(k){sel=+k.dataset.k;const s=elegido();g={t:'mover',antes:copia(),dx:q.x-s.x,dy:q.y-s.y};dpintar()}
+  else{sel=null;g={t:'crear',antes:copia(),x:borde(q.x,'x','w'),y:borde(q.y,'y','h')};dpintar()}
+  g.cx=e.clientX;g.cy=e.clientY});
+$('dsvg').addEventListener('pointermove',e=>{if(!g)return;
+  if(!g.m&&Math.hypot(e.clientX-g.cx,e.clientY-g.cy)<5)return;
+  g.m=true;const q=mt(e);
+  if(g.t==='crear'&&!elegido()){sel=nuevoId();D.r.push({id:sel,n:nombreNuevo(),x:g.x,y:g.y,w:0,h:0,ext:false})}
+  const s=elegido();
+  if(g.t==='mover')for(const[a,b,M]of[['x','w',D.W],['y','h',alto()]]){
+    const v=q[a]-g['d'+a],i=iman(v,a,b,s.id),j=iman(v+s[b],a,b,s.id);
+    s[a]=dos(lim(i??(j!=null?j-s[b]:red(v)),0,Math.max(0,M-s[b])))}
+  else if(g.t==='tam'){s.w=dos(Math.max(.5,borde(q.x,'x','w',s.id)-s.x));s.h=dos(Math.max(.5,borde(q.y,'y','h',s.id)-s.y))}
+  else{const x=borde(q.x,'x','w',s.id),y=borde(q.y,'y','h',s.id);s.x=Math.min(x,g.x);s.y=Math.min(y,g.y);s.w=dos(Math.abs(x-g.x));s.h=dos(Math.abs(y-g.y))}
+  dpintar()});
+const soltar=e=>{if(!g)return;const a=g;g=null;
+  if(!a.m)return;
+  const s=elegido();
+  if(e.type==='pointercancel'||(a.t==='crear'&&(!s||s.w<.5||s.h<.5))){D=JSON.parse(a.antes);if(a.t==='crear')sel=null;return dpintar()}
+  if(a.antes!==copia())dmarcar(a.antes);dlisto()};
+$('dsvg').addEventListener('pointerup',soltar);$('dsvg').addEventListener('pointercancel',soltar);
+$('dsvg').addEventListener('keydown',e=>{const k=e.target.closest('[data-k]');if(!k)return;
+  const mv={ArrowLeft:[-.25,0],ArrowRight:[.25,0],ArrowUp:[0,-.25],ArrowDown:[0,.25]}[e.key];
+  if(!mv&&!['Enter',' ','Delete'].includes(e.key))return;
+  e.preventDefault();sel=+k.dataset.k;const s=elegido();
+  if(e.key==='Delete')return $('dborrar').click();
+  if(mv){dmarcar();s.x=lim(s.x+mv[0],0,Math.max(0,D.W-s.w));s.y=lim(s.y+mv[1],0,Math.max(0,alto()-s.h))}
+  dlisto();$('dsvg').querySelector(`[data-k="${sel}"]`).focus()});
+$('dmas').onclick=()=>{ // primer lugar libre de 4 x 3 m
+  const w=4,h=3;let L=null;for(let y=0;y+h<=alto()&&!L;y+=.5)for(let x=0;x+w<=D.W;x+=.5)if(!D.r.some(q=>x<q.x+q.w&&x+w>q.x&&y<q.y+q.h&&y+h>q.y)){L={x,y};break}
+  if(!L)return $('dav').textContent='No queda lugar para otro ambiente. Agrandá el espacio de dibujo.';
+  dmarcar();const id=nuevoId();D.r.push({id,n:nombreNuevo(),...L,w,h,ext:false});sel=id;dlisto();$('dn').select()};
+$('dn').onfocus=()=>{ultimo=copia()};
+$('dn').oninput=()=>{const s=elegido();if(!s)return;if(ultimo){dmarcar(ultimo);ultimo=''}s.n=$('dn').value;try{localStorage.setItem(DIB,copia())}catch{}dpintar(false)};
+for(const[i,l,a]of[['dw','w','x'],['dh','h','y']])$(i).onchange=()=>{const s=elegido();if(!s)return;const v=parseFloat($(i).value.replace(',','.')),M=(l==='w'?D.W:alto())-s[a];
+  if(!(v>=.5&&v<=M)){dpintar();return $('dav').textContent=`Desde donde está, la medida puede ir de 0.5 a ${dos(M)} m. Si necesitás más, movelo o agrandá el espacio de dibujo.`}
+  dmarcar();s[l]=dos(v);dlisto()};
+$('dext').onchange=()=>{const s=elegido();dmarcar();s.ext=$('dext').checked;dlisto()};
+$('dborrar').onclick=()=>{dmarcar();D.r=D.r.filter(q=>q.id!==sel);sel=null;dlisto()};
+$('datras').onclick=()=>{D=JSON.parse(dhist.pop());if(!elegido())sel=null;dlisto()};
+$('desp').onchange=()=>{const W=+$('desp').value,H=Math.round(W*.7);
+  if(D.r.some(q=>q.x+q.w>W||q.y+q.h>H)){dpintar();return $('dav').textContent='Hay ambientes que no entran en ese espacio.'}
+  dmarcar();D.W=W;dlisto()};
+$('dibujar').onclick=()=>dabrir(S.dib?JSON.parse(JSON.stringify(S.dib)):{W:16,r:[]});
+$('dcancelar').onclick=dcerrar;
+$('dd').addEventListener('cancel',e=>{if(dhist.length){e.preventDefault();$('dav').textContent='Tenés cambios sin usar. Tocá «Usar este plano» o «Cancelar» para descartarlos.'}else try{localStorage.removeItem(DIB)}catch{}});
+$('dusar').onclick=()=>{
+  marcar();if(S.demo)S={nombre:'',demo:false,plano:'',router:null,pts:[]};
+  const v=S.marco, met=p=>({x:v.x+p.x/100*v.w,y:v.y+p.y/100*v.h}); // las mediciones conservan su lugar en metros
+  const pp=v?[...S.pts,...(S.router?[S.router]:[])].map(met):[];
+  const x0=Math.min(...D.r.map(q=>q.x),...pp.map(p=>p.x))-.4,y0=Math.min(...D.r.map(q=>q.y),...pp.map(p=>p.y))-.4;
+  const m={x:x0,y:y0,w:Math.max(...D.r.map(q=>q.x+q.w),...pp.map(p=>p.x))+.4-x0,h:Math.max(...D.r.map(q=>q.y+q.h),...pp.map(p=>p.y))+.4-y0};
+  const nv=p=>{const q=met(p);return{...p,x:dos((q.x-m.x)/m.w*100),y:dos((q.y-m.y)/m.h*100)}};
+  if(v){S.pts=S.pts.map(nv);if(S.router)S.router=nv(S.router)}
+  const f=m.w*U*.026, W=m.w*U, H=m.h*U;
+  S.plano='data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${m.x*U} ${m.y*U} ${W} ${H}"><rect x="${m.x*U}" y="${m.y*U}" width="${W}" height="${H}" fill="#fff"/>${[...D.r].sort((a,b)=>b.ext-a.ext).map(q=>salaSvg(q,f)).join('')}</svg>`);
+  S.dib=D;S.marco=m;dcerrar();
+  avisar(!v&&S.pts.length?'Plano listo. Revisá que los puntos que ya tenías estén en su lugar.':'Plano listo. Ya podés cargar mediciones.');listo()};
+// Al tocar un ambiente dibujado, el formulario ya trae su nombre
+function ambienteEn(p){if(!S.dib||!S.marco)return'';const x=S.marco.x+p.x/100*S.marco.w,y=S.marco.y+p.y/100*S.marco.h;
+  return S.dib.r.filter(q=>x>=q.x&&x<=q.x+q.w&&y>=q.y&&y<=q.y+q.h).sort((a,b)=>a.w*a.h-b.w*b.h)[0]?.n||''}
+
+// ---------- Informe ----------
+const NOM={'':'Buena',mid:'Regular',bad:'Débil'};
+const lista=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' y '+a.at(-1);
+function porAmbiente(){ // junta las dos bandas de cada ambiente; si hay varias mediciones, usa la peor
+  const m=new Map();for(const p of S.pts){const k=clave(p.amb),a=m.get(k)||{amb:p.amb,notas:[]};
+    a[p.banda]=Math.min(a[p.banda]??0,p.dbm);if(p.nota)a.notas.push(p.nota.replace(/\s+/g,' ').trim());m.set(k,a)}
+  return[...m.values()].map(a=>({...a,mejor:Math.max(a['5']??-999,a['2.4']??-999)})).sort((a,b)=>a.mejor-b.mejor)}
+function sugerencias(A){
+  const o=[],n=f=>A.filter(f).map(a=>a.amb),c=a=>a['5'],d=a=>a['2.4'];
+  const usar24=n(a=>c(a)<-70&&d(a)>=-70),nada=n(a=>c(a)<-70&&d(a)<-70),f24=n(a=>c(a)<-70&&d(a)==null),justa=n(a=>c(a)<=-65&&c(a)>=-70),f5=n(a=>c(a)==null&&d(a)<-70);
+  if(nada.length)o.push(`${lista(nada)}: señal débil en las dos bandas. Probar primero otra ubicación del router y, si no alcanza, sumar un access point conectado por cable.`);
+  if(usar24.length)o.push(`${lista(usar24)}: conectar los equipos en 2.4 GHz, que ahí llega mejor que 5 GHz.`);
+  if(f24.length)o.push(`${lista(f24)}: señal débil en 5 GHz. Medir 2.4 GHz antes de decidir cambios.`);
+  if(f5.length)o.push(`${lista(f5)}: señal débil en 2.4 GHz. Falta medir 5 GHz.`);
+  if(justa.length)o.push(`${lista(justa)}: señal con poco margen en 5 GHz. Verificar con la puerta cerrada y en el punto más alejado del router.`);
+  if(!o.length)o.push('No hacen falta cambios: la señal es adecuada en todos los puntos medidos.');
+  return o}
+function dibujo(b){ // plano + calor + puntos de una banda, como imagen
+  const im=$('img'),r=im.naturalHeight/im.naturalWidth,W=1400,H=Math.round(W*r),c=document.createElement('canvas'),x=c.getContext('2d'),v=S.pts.filter(p=>p.banda===b);
+  c.width=W;c.height=H;x.fillStyle='#fff';x.fillRect(0,0,W,H);x.drawImage(im,0,0,W,H);
+  if(v.length>2){x.globalAlpha=.5;x.imageSmoothingQuality='high';x.drawImage(campo(document.createElement('canvas'),v,r),0,0,W,H);x.globalAlpha=1}
+  x.textAlign='center';x.textBaseline='middle';x.lineWidth=4;x.strokeStyle='#fff';
+  if(S.router){const X=S.router.x*W/100,Y=S.router.y*H/100;x.fillStyle='#14204a';x.fillRect(X-52,Y-22,104,44);x.strokeRect(X-52,Y-22,104,44);x.fillStyle='#fff';x.font='700 25px Arial';x.fillText('Router',X,Y+1)}
+  for(const p of v){const X=p.x*W/100,Y=p.y*H/100,k=clase(p.dbm);x.beginPath();x.arc(X,Y,34,0,7);x.fillStyle={'':'#1c8a4c',mid:'#f2b91d',bad:'#d2343a'}[k];x.fill();x.stroke();x.fillStyle=k==='mid'?'#241a00':'#fff';x.font='700 28px Arial';x.fillText(p.dbm,X,Y+1)}
+  return c.toDataURL('image/jpeg',.85)}
+function informe(){
+  const A=porAmbiente(),i=S.inf||{},cu=k=>A.filter(a=>clase(a.mejor)===k),ok=cu(''),mid=cu('mid'),bad=cu('bad'),B=['5','2.4'].filter(b=>S.pts.some(p=>p.banda===b));
+  const rec=(i.rec??sugerencias(A).join('\n')).split('\n').map(t=>t.trim()).filter(Boolean);
+  const falta=['5','2.4'].map(b=>[b,A.filter(a=>a[b]==null).map(a=>a.amb)]).filter(f=>f[1].length).map(([b,l])=>l.length===A.length?`Medir ${b} GHz en todos los ambientes.`:`Medir ${b} GHz en: ${lista(l)}.`);
+  if(!S.router)falta.push('Marcar en el plano la ubicación del router.');if(!i.equipo)falta.push('Indicar marca y modelo del router u ONT.');
+  const f=i.fecha?i.fecha.split('-').reverse().join('/'):'',val=v=>v==null?'Sin medir':`<span class="e ${clase(v)}">${v} dBm</span>`;
+  const det=[mid.length?`Regular en ${lista(mid.map(a=>a.amb))}.`:'',bad.length?`Débil en ${lista(bad.map(a=>a.amb))}.`:''].join(' ').trim();
+  return `<div class="inf"><h1>Informe de cobertura WiFi</h1><p class="datos">${[S.nombre,f&&'Medición: '+f,i.tec&&'Técnico: '+i.tec,i.equipo&&'Equipo: '+i.equipo].filter(Boolean).map(esc).join('<br>')}${S.demo?'<br>Datos de ejemplo':''}</p>
+<div class="fin"><b>${ok.length===A.length?'La señal es buena en todos los ambientes medidos':`La señal es buena en ${ok.length} de ${A.length} ambientes`}</b>${esc(det)}${B.length===1?` Resultado basado solo en ${B[0]} GHz.`:''}</div>
+<h2>Recomendaciones</h2><ul>${rec.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>
+${S.plano&&$('img').naturalWidth?`<h2>Mapa de cobertura</h2>${B.map(b=>`<figure><figcaption>Banda de ${b} GHz</figcaption><img alt="Plano con las mediciones en ${b} GHz" src="${dibujo(b)}"></figure>`).join('')}`:''}
+<h2>Mediciones por ambiente</h2><table><thead><tr><th>Ambiente</th><th>5 GHz</th><th>2.4 GHz</th></tr></thead><tbody>${A.map(a=>`<tr><td><b>${esc(a.amb)}</b>${[...new Set(a.notas)].map(n=>`<small>${esc(n)}</small>`).join('')}</td><td class="n">${val(a['5'])}</td><td class="n">${val(a['2.4'])}</td></tr>`).join('')}</tbody></table>
+${falta.length?`<h2>Pendiente para completar el informe</h2><ul>${falta.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>`:''}
+<p class="pie">Buena: -60 dBm o mejor. Regular: -61 a -70. Débil: menos de -70. Cada ambiente se evalúa por su mejor banda. El color del mapa es una estimación entre los puntos medidos y no calcula paredes. La intensidad de señal no mide velocidad ni interferencias.</p></div>`}
+const verInforme=()=>{$('ihoja').innerHTML=informe()};
+const cargarInf=()=>{const i=S.inf||{};$('itec').value=i.tec||'';$('iequipo').value=i.equipo||'';$('ifecha').value=i.fecha||'';$('irec').value=i.rec??sugerencias(porAmbiente()).join('\n');$('iauto').disabled=i.rec==null};
+$('informe').onclick=async()=>{try{await $('img').decode()}catch{}$('iav').textContent='';cargarInf();verInforme();$('di').showModal();$('di').scrollTop=0};
+$('icerrar').onclick=()=>$('di').close();
+for(const[id,k]of[['itec','tec'],['iequipo','equipo'],['ifecha','fecha'],['irec','rec']])$(id).oninput=()=>{S.inf={...S.inf,[k]:$(id).value};guardar();if(k==='rec')$('iauto').disabled=false;verInforme()};
+$('iauto').onclick=()=>{S.inf={...S.inf,rec:null};guardar();cargarInf();verInforme()};
+$('ibajar').onclick=()=>bajar('informe-'+archivo()+'.html',`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Informe de cobertura WiFi</title><style>body{margin:0 auto;max-width:900px;background:#fff}@page{size:A4;margin:15mm}${$('cssinf').textContent}</style></head><body>${informe()}</body></html>`,'text/html',t=>$('iav').textContent=t);
+
+pintar();
+try{const d=JSON.parse(localStorage.getItem(DIB));if(d)dabrir(limpiarDib(d))}catch{}
+try{const b=JSON.parse(sessionStorage.getItem(BOR));if(b&&S.plano)abrir(b)}catch{}
+}
+</script>
+</body>
+</html>
